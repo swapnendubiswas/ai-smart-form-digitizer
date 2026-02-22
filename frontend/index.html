@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Smart Form Digitizer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+
+<style>
+body {
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    font-family: 'Segoe UI', sans-serif;
+    min-height: 100vh;
+}
+
+.card {
+    margin-top: 40px;
+    border-radius: 20px;
+    background: rgba(255,255,255,0.15);
+    backdrop-filter: blur(15px);
+    border: none;
+    color: white;
+}
+
+.card-body {
+    padding: 40px;
+}
+
+h3 {
+    font-weight: 600;
+}
+
+.form-control {
+    border-radius: 10px;
+    border: none;
+}
+
+.form-control:focus {
+    box-shadow: 0 0 0 3px rgba(255,255,255,0.4);
+}
+
+.btn-primary {
+    background: linear-gradient(45deg,#00c6ff,#0072ff);
+    border: none;
+    border-radius: 10px;
+    transition: 0.3s;
+}
+
+.btn-primary:hover {
+    transform: scale(1.05);
+}
+
+.btn-success {
+    background: linear-gradient(45deg,#00b09b,#96c93d);
+    border: none;
+    border-radius: 10px;
+    font-weight: 600;
+    transition: 0.3s;
+}
+
+.btn-success:hover {
+    transform: scale(1.03);
+}
+
+#previewWrapper {
+    position: relative;
+    margin-top: 20px;
+}
+
+#previewImage {
+    width: 100%;
+    border-radius: 15px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+}
+
+#overlayCanvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+}
+
+.badge {
+    font-size: 0.75rem;
+}
+
+hr {
+    border-color: rgba(255,255,255,0.3);
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<div class="card shadow">
+<div class="card-body">
+
+<h3 class="text-center mb-4">📄 Smart Form Digitizer (AI Version)</h3>
+
+<div class="mb-3">
+<label class="form-label">Upload Form Image / PDF</label>
+<input type="file" id="formFile" class="form-control">
+<button class="btn btn-primary mt-2" onclick="extractFields()">
+Extract Form Fields
+</button>
+</div>
+
+<div id="previewWrapper">
+<img id="previewImage"/>
+<canvas id="overlayCanvas"></canvas>
+</div>
+
+<hr>
+
+<h5>Detected Form Fields</h5>
+<form id="dynamicForm"></form>
+
+<button class="btn btn-success w-100 mt-3" onclick="generateDynamicPDF()">
+Generate PDF
+</button>
+
+</div>
+</div>
+</div>
+
+<script>
+
+function extractFields() {
+
+const fileInput = document.getElementById("formFile");
+
+if (!fileInput.files.length) {
+    alert("Please select an image first.");
+    return;
+}
+
+const file = fileInput.files[0];
+
+// Preview
+const reader = new FileReader();
+reader.onload = function(e) {
+    const img = document.getElementById("previewImage");
+    img.src = e.target.result;
+};
+reader.readAsDataURL(file);
+
+const formData = new FormData();
+formData.append("file", file);
+
+fetch(`/extract-fields`, {
+    method: "POST",
+    body: formData
+})
+.then(res => res.json())
+.then(data => {
+
+    const formContainer = document.getElementById("dynamicForm");
+    formContainer.innerHTML = "";
+
+    if (!data.fields || data.fields.length === 0) {
+        formContainer.innerHTML = "<p>No fields detected.</p>";
+        return;
+    }
+
+    data.fields.forEach(field => {
+
+        const div = document.createElement("div");
+        div.className = "mb-3";
+
+        const label = document.createElement("label");
+        label.className = "form-label";
+
+        label.innerHTML = `
+            ${field.label}
+            <span class="badge bg-warning text-dark ms-2">
+                ${field.confidence || 0}%
+            </span>
+        `;
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "form-control";
+        input.value = field.value || "";
+        input.name = field.label.toLowerCase().replace(/\s+/g,'_');
+
+        div.appendChild(label);
+        div.appendChild(input);
+
+        formContainer.appendChild(div);
+    });
+
+    setTimeout(() => drawBoxes(data.fields), 400);
+})
+.catch(err => {
+    console.error(err);
+    alert("Field extraction failed.");
+});
+}
+
+
+
+function drawBoxes(fields) {
+
+const img = document.getElementById("previewImage");
+const canvas = document.getElementById("overlayCanvas");
+
+canvas.width = img.clientWidth;
+canvas.height = img.clientHeight;
+
+const scaleX = img.clientWidth / img.naturalWidth;
+const scaleY = img.clientHeight / img.naturalHeight;
+
+const ctx = canvas.getContext("2d");
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+fields.forEach(field => {
+
+    if (!field.bbox) return;
+
+    const box = field.bbox;
+
+    ctx.strokeStyle = "red";
+    ctx.lineWidth = 2;
+
+    ctx.strokeRect(
+        box.left * scaleX,
+        box.top * scaleY,
+        box.width * scaleX,
+        box.height * scaleY
+    );
+});
+}
+
+
+
+function generateDynamicPDF() {
+
+const inputs = document.querySelectorAll("#dynamicForm input");
+const formData = {};
+
+inputs.forEach(input => {
+    formData[input.name] = input.value;
+});
+
+fetch(`/generate-pdf`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json"
+    },
+    body: JSON.stringify(formData)
+})
+.then(res => res.blob())
+.then(blob => {
+
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "filled_form.pdf";
+    a.click();
+})
+.catch(err => {
+    console.error(err);
+    alert("PDF generation failed.");
+});
+}
+
+</script>
+</body>
+</html>
